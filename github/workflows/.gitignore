@@ -1,0 +1,10 @@
+*.jks
+*.keystore
+key.properties
+*.base64.txt
+SIGNING-KEY-INFO.txt
+.dart_tool/
+build/
+.idea/
+.vscode/
+.DS_Store
