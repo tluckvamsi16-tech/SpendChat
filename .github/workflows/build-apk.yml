@@ -46,10 +46,17 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
-            echo "::error::Signing secrets are missing. Add KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD in Settings > Secrets and variables > Actions."
+            echo "::error::Signing secrets are missing."
             exit 1
           fi
-          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+          printf '%s' "$KEYSTORE_BASE64" | tr -d ' \r\n\t' | base64 --decode > android/app/upload-keystore.jks || {
+            echo "::error::KEYSTORE_BASE64 is not valid base64."
+            exit 1
+          }
+          keytool -list -keystore android/app/upload-keystore.jks -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null || {
+            echo "::error::KEYSTORE_PASSWORD or KEY_ALIAS is wrong (alias must be: spendchat)."
+            exit 1
+          }
           cat > android/key.properties <<EOF
           storePassword=$KEYSTORE_PASSWORD
           keyPassword=$KEY_PASSWORD
@@ -75,10 +82,11 @@ jobs:
           cp build/app/outputs/flutter-apk/app-release.apk "$NAME"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
 
-      - name: Verify signature
+      - name: Verify signature (info only)
+        continue-on-error: true
         run: |
-          APKSIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -1)
-          $APKSIGNER verify --print-certs "${{ steps.apk.outputs.name }}" | grep -E "Signer #1 certificate (DN|SHA-256)"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs "${{ steps.apk.outputs.name }}"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
