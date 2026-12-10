@@ -98,10 +98,28 @@ class FrequentEntry {
 
 enum AppThemeMode { system, light, dark }
 
+/// Accent colour chosen by the user. Hex values live in core/theme.
+enum AppAccent {
+  blue('Blue'),
+  green('Green'),
+  teal('Teal'),
+  purple('Purple'),
+  orange('Orange'),
+  rose('Rose'),
+  graphite('Graphite');
+
+  const AppAccent(this.label);
+  final String label;
+
+  static AppAccent parse(String? v) =>
+      AppAccent.values.firstWhere((e) => e.name == v, orElse: () => AppAccent.blue);
+}
+
 /// User preferences persisted in the `settings` table.
 class AppSettings {
   const AppSettings({
     this.themeMode = AppThemeMode.system,
+    this.accent = AppAccent.blue,
     this.currencySymbol = '₹',
     this.openingBalanceMinor = 0,
     this.defaultPaymentMethod = PaymentMethod.cash,
@@ -117,6 +135,7 @@ class AppSettings {
   });
 
   final AppThemeMode themeMode;
+  final AppAccent accent;
   final String currencySymbol;
   final int openingBalanceMinor;
   final PaymentMethod defaultPaymentMethod;
@@ -140,6 +159,7 @@ class AppSettings {
       themeMode: AppThemeMode.values.firstWhere(
           (e) => e.name == m['theme_mode'],
           orElse: () => AppThemeMode.system),
+      accent: AppAccent.parse(m['accent']),
       currencySymbol: m['currency_symbol'] ?? '₹',
       openingBalanceMinor: i('opening_balance', 0),
       defaultPaymentMethod: PaymentMethod.parse(m['default_payment_method']),
@@ -157,6 +177,7 @@ class AppSettings {
 
   Map<String, String> toMap() => {
         'theme_mode': themeMode.name,
+        'accent': accent.name,
         'currency_symbol': currencySymbol,
         'opening_balance': '$openingBalanceMinor',
         'default_payment_method': defaultPaymentMethod.key,
@@ -173,6 +194,7 @@ class AppSettings {
 
   AppSettings copyWith({
     AppThemeMode? themeMode,
+    AppAccent? accent,
     String? currencySymbol,
     int? openingBalanceMinor,
     PaymentMethod? defaultPaymentMethod,
@@ -188,6 +210,7 @@ class AppSettings {
   }) =>
       AppSettings(
         themeMode: themeMode ?? this.themeMode,
+        accent: accent ?? this.accent,
         currencySymbol: currencySymbol ?? this.currencySymbol,
         openingBalanceMinor: openingBalanceMinor ?? this.openingBalanceMinor,
         defaultPaymentMethod: defaultPaymentMethod ?? this.defaultPaymentMethod,

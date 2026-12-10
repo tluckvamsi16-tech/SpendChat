@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../core/errors/app_exception.dart';
+import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/money.dart';
 import '../../../domain/entities/misc_entities.dart';
 import '../../../domain/entities/payment_method.dart';
@@ -61,6 +62,23 @@ class SettingsScreen extends ConsumerWidget {
               ],
               selected: {s.themeMode},
               onSelectionChanged: (v) => _save(ref, s.copyWith(themeMode: v.first)),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: Text('Theme colour', style: TextStyle(fontSize: 14, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Wrap(
+              children: [
+                for (final a in AppAccent.values)
+                  _AccentDot(
+                    accent: a,
+                    selected: s.accent == a,
+                    onTap: () => _save(ref, s.copyWith(accent: a)),
+                  ),
+              ],
             ),
           ),
 
@@ -336,7 +354,11 @@ class _Header extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 24, 16, 4),
           child: Text(text,
-              style: Theme.of(context).textTheme.labelLarge?.copyWith(color: Theme.of(context).colorScheme.primary)),
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: Theme.of(context).colorScheme.primary,
+              )),
         ),
       );
 }
@@ -350,4 +372,46 @@ class _NavTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       ListTile(leading: Icon(icon), title: Text(title), trailing: const Icon(Icons.chevron_right), onTap: onTap);
+}
+
+class _AccentDot extends StatelessWidget {
+  const _AccentDot({required this.accent, required this.selected, required this.onTap});
+  final AppAccent accent;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final color = dark ? accent.dark : accent.light;
+    return Semantics(
+      label: '${accent.label} theme',
+      selected: selected,
+      button: true,
+      child: InkResponse(
+        onTap: onTap,
+        radius: 28,
+        child: SizedBox(
+          width: 52,
+          height: 52,
+          child: Center(
+            child: Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: color,
+                shape: BoxShape.circle,
+                border: selected
+                    ? Border.all(color: Theme.of(context).colorScheme.onSurface, width: 2.5)
+                    : null,
+              ),
+              child: selected
+                  ? Icon(Icons.check_rounded, size: 20, color: dark ? const Color(0xFF0B1220) : Colors.white)
+                  : null,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

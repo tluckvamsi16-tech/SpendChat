@@ -118,6 +118,15 @@ class SettingsController extends Notifier<AppSettings> {
 
 // ---------------------------------------------------------- navigation
 
+/// Bottom tab order. Overview opens first.
+abstract final class HomeTabs {
+  static const overview = 0;
+  static const chat = 1;
+  static const history = 2;
+  static const reports = 3;
+  static const settings = 4;
+}
+
 /// Selected bottom navigation tab.
 final homeTabProvider = NotifierProvider<HomeTab, int>(HomeTab.new);
 

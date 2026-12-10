@@ -119,7 +119,7 @@ class _SpendChatAppState extends ConsumerState<SpendChatApp> with WidgetsBinding
     switch (payload) {
       case 'route:quick':
         nav?.popUntil((r) => r.isFirst);
-        ref.read(homeTabProvider.notifier).select(0);
+        ref.read(homeTabProvider.notifier).select(HomeTabs.chat);
       case 'route:bills':
         nav?.push(MaterialPageRoute<void>(builder: (_) => const BillsScreen()));
       case 'route:budgets':
@@ -178,8 +178,8 @@ class _SpendChatAppState extends ConsumerState<SpendChatApp> with WidgetsBinding
       debugShowCheckedModeBanner: false,
       navigatorKey: navigatorKey,
       scaffoldMessengerKey: scaffoldMessengerKey,
-      theme: AppTheme.light(),
-      darkTheme: AppTheme.dark(),
+      theme: AppTheme.light(settings.accent),
+      darkTheme: AppTheme.dark(settings.accent),
       themeMode: switch (settings.themeMode) {
         AppThemeMode.light => ThemeMode.light,
         AppThemeMode.dark => ThemeMode.dark,

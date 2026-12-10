@@ -149,6 +149,7 @@ class DashboardData {
     required this.goals,
     required this.emiMonthlyMinor,
     required this.emiOutstandingMinor,
+    required this.emiActiveCount,
     required this.topCategories,
   });
 
@@ -161,6 +162,7 @@ class DashboardData {
   final List<SavingsGoal> goals;
   final int emiMonthlyMinor;
   final int emiOutstandingMinor;
+  final int emiActiveCount;
   final List<CategoryTotal> topCategories;
 
   int get cardOutstandingMinor =>
@@ -210,6 +212,7 @@ final dashboardProvider = FutureProvider<DashboardData>((ref) async {
     goals: await goalsF,
     emiMonthlyMinor: activeEmis.fold(0, (s, e) => s + e.monthlyMinor),
     emiOutstandingMinor: activeEmis.fold(0, (s, e) => s + e.outstandingMinor),
+    emiActiveCount: activeEmis.length,
     topCategories: ReportsEngine.byCategory(monthTxns, TxnType.expense).take(3).toList(),
   );
 });

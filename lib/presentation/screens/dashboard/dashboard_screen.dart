@@ -5,8 +5,7 @@ import '../../../core/monetization/monetization.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/date_utils.dart';
 import '../../../core/utils/money.dart';
-import '../../../domain/entities/category.dart';
-import '../../../domain/entities/planning.dart';
+import '../../../domain/entities/credit_card.dart';
 import '../../providers/core_providers.dart';
 import '../../providers/data_providers.dart';
 import '../../widgets/common.dart';
@@ -20,6 +19,8 @@ import '../recurring/recurring_screen.dart';
 void _push(BuildContext context, Widget screen) =>
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
 
+/// Overview, styled like a WhatsApp chat list: a short balance header and
+/// one row per money area with a single status line. Details are one tap away.
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
 
@@ -27,81 +28,196 @@ class DashboardScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final data = ref.watch(dashboardProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('Dashboard')),
+      appBar: AppBar(title: const Text('SpendChat')),
+      floatingActionButton: FloatingActionButton.extended(
+        tooltip: 'Add an expense in Chat',
+        onPressed: () => ref.read(homeTabProvider.notifier).select(HomeTabs.chat),
+        icon: const Icon(Icons.chat_rounded),
+        label: const Text('Add', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+      ),
       body: RefreshIndicator(
         onRefresh: () async => ref.read(dataVersionProvider.notifier).bump(),
         child: AsyncView(
           value: data,
           onRetry: () => ref.invalidate(dashboardProvider),
           builder: (d) => ListView(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+            padding: const EdgeInsets.only(bottom: 96),
             children: [
-              _BalanceCard(d: d),
-              const SizedBox(height: 12),
-              _BudgetCard(status: d.overallBudget),
-              const SizedBox(height: 12),
-              if (d.cards.isNotEmpty) ...[_CardsCard(d: d), const SizedBox(height: 12)],
-              _UpcomingCard(items: d.upcoming),
-              const SizedBox(height: 12),
-              if (d.topCategories.isNotEmpty) ...[_TopCategories(d: d), const SizedBox(height: 12)],
-              if (d.emiMonthlyMinor > 0) ...[_EmiCard(d: d), const SizedBox(height: 12)],
-              if (d.goals.isNotEmpty) ...[_GoalsCard(goals: d.goals), const SizedBox(height: 12)],
-              const _Shortcuts(),
-              AdBannerSlot(service: ref.read(adServiceProvider), placement: 'dashboard_bottom'),
+              _MonthHeader(d: d),
+              const Divider(),
+              ..._rows(context, d),
+              AdBannerSlot(service: ref.read(adServiceProvider), placement: 'overview_bottom'),
             ],
           ),
         ),
       ),
     );
   }
+
+  List<Widget> _rows(BuildContext context, DashboardData d) {
+    final f = context.finance;
+    final now = DateTime.now();
+
+    // Credit cards: the next card with money due.
+    final dueCards = d.cards.where((c) => c.outstandingMinor > 0).toList()
+      ..sort((a, b) => a.nextDueDate.compareTo(b.nextDueDate));
+    final CardStatus? nextCard = dueCards.isEmpty ? null : dueCards.first;
+
+    // Bills: the next upcoming item of any kind.
+    final nextBill = d.upcoming.isEmpty ? null : d.upcoming.first;
+
+    final budget = d.overallBudget;
+    final goal = d.goals.isEmpty ? null : d.goals.first;
+
+    return [
+      OverviewRow(
+        icon: Icons.credit_card_rounded,
+        title: 'Credit cards',
+        subtitle: d.cards.isEmpty
+            ? 'Track limits and due dates'
+            : nextCard == null
+                ? 'Nothing due'
+                : '${nextCard.card.nickname} · ${Fmt.dueIn(nextCard.nextDueDate, now: now).toLowerCase()}',
+        trailing: d.cards.isEmpty ? null : Money.format(d.cardOutstandingMinor),
+        trailingColor: nextCard != null && nextCard.nextDueDate.difference(now).inDays <= 3 ? f.warning : null,
+        onTap: () => _push(context, const CardsScreen()),
+      ),
+      OverviewRow(
+        icon: Icons.receipt_outlined,
+        title: 'Bills',
+        subtitle: nextBill == null
+            ? 'Nothing due in the next 30 days'
+            : '${nextBill.title} · ${Fmt.dueIn(nextBill.dueDate, now: now).toLowerCase()}',
+        trailing: nextBill?.amountMinor == null ? null : Money.format(nextBill!.amountMinor!),
+        trailingColor: nextBill != null && nextBill.daysUntil(now) < 0 ? f.expense : null,
+        onTap: () => _push(context, const BillsScreen()),
+      ),
+      OverviewRow(
+        icon: Icons.event_repeat_rounded,
+        title: 'EMIs',
+        subtitle: d.emiActiveCount == 0
+            ? 'Loans and card EMIs'
+            : '${d.emiActiveCount} active · ${Money.format(d.emiOutstandingMinor)} left',
+        trailing: d.emiActiveCount == 0 ? null : '${Money.format(d.emiMonthlyMinor)}/mo',
+        onTap: () => _push(context, const EmiScreen()),
+      ),
+      OverviewRow(
+        icon: Icons.pie_chart_outline_rounded,
+        title: 'Budgets',
+        subtitle: budget == null
+            ? 'Set a monthly spending limit'
+            : budget.remainingMinor >= 0
+                ? '${Money.format(budget.remainingMinor)} left this month'
+                : 'Over by ${Money.format(-budget.remainingMinor)}',
+        trailing: budget == null ? null : '${budget.usagePercent}%',
+        trailingColor: budget == null ? null : (budget.usage >= 1 ? f.expense : (budget.usage >= 0.8 ? f.warning : null)),
+        onTap: () => _push(context, const BudgetsScreen()),
+      ),
+      OverviewRow(
+        icon: Icons.savings_outlined,
+        title: 'Goals',
+        subtitle: goal == null
+            ? 'Save toward something'
+            : d.goals.length == 1
+                ? goal.name
+                : '${goal.name} and ${d.goals.length - 1} more',
+        trailing: goal == null ? null : '${goal.progressPercent}%',
+        onTap: () => _push(context, const GoalsScreen()),
+      ),
+      OverviewRow(
+        icon: Icons.autorenew_rounded,
+        title: 'Recurring',
+        subtitle: 'Salary, rent, SIPs and other repeats',
+        onTap: () => _push(context, const RecurringScreen()),
+      ),
+    ];
+  }
 }
 
-class _BalanceCard extends StatelessWidget {
-  const _BalanceCard({required this.d});
+/// Budget-first header: how much you've spent this month and how much of
+/// the budget is left. Works even before any income is entered.
+class _MonthHeader extends StatelessWidget {
+  const _MonthHeader({required this.d});
   final DashboardData d;
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
     final f = context.finance;
-    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
-    return SectionCard(
+    final muted = scheme.onSurfaceVariant;
+    final budget = d.overallBudget;
+    final month = Fmt.month(DateTime.now()).split(' ').first;
+    final spent = d.month.expenseMinor;
+
+    final String budgetLine;
+    if (budget == null) {
+      budgetLine = 'No monthly budget set';
+    } else if (budget.remainingMinor >= 0) {
+      budgetLine = 'of ${Money.format(budget.budget.limitMinor)} · ${Money.format(budget.remainingMinor)} left';
+    } else {
+      budgetLine = 'of ${Money.format(budget.budget.limitMinor)} · over by ${Money.format(-budget.remainingMinor)}';
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Current balance', style: t.bodyMedium?.copyWith(color: muted)),
-          const SizedBox(height: 4),
           Semantics(
-            label: 'Current balance ${Money.format(d.balanceMinor)}',
+            container: true,
+            label: 'Spent in $month ${Money.format(spent)}. $budgetLine.',
             excludeSemantics: true,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Spent in $month', style: TextStyle(fontSize: 14, color: muted)),
+                const SizedBox(height: 2),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    Money.format(spent),
+                    style: TextStyle(fontSize: 34, fontWeight: FontWeight.w600, letterSpacing: -0.6, color: scheme.onSurface),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  budgetLine,
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: budget != null && budget.remainingMinor < 0 ? f.expense : muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (budget != null)
+            UsageBar(ratio: budget.usage, height: 6, semanticLabel: 'Monthly budget used')
+          else
+            Align(
               alignment: Alignment.centerLeft,
-              child: Text(
-                Money.format(d.balanceMinor),
-                style: t.headlineMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
+              child: TextButton.icon(
+                style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
+                onPressed: () => _push(context, const BudgetsScreen()),
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('Set a monthly budget'),
+              ),
+            ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(child: _MiniStat(label: 'Today', value: Money.format(d.todaySpendMinor))),
+              Expanded(
+                child: _MiniStat(label: 'Income', value: Money.format(d.month.incomeMinor), color: f.income),
+              ),
+              Expanded(
+                child: _MiniStat(
+                  label: 'Balance',
+                  value: Money.format(d.balanceMinor),
                   color: d.balanceMinor < 0 ? f.expense : null,
                 ),
               ),
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text('Spent today: ${Money.format(d.todaySpendMinor)}', style: t.bodySmall?.copyWith(color: muted)),
-          const Divider(height: 32),
-          Text(Fmt.month(DateTime.now()), style: t.labelLarge),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(child: StatTile(label: 'Income', amountMinor: d.month.incomeMinor, color: f.income)),
-              Expanded(child: StatTile(label: 'Expenses', amountMinor: d.month.expenseMinor)),
-              Expanded(
-                child: StatTile(
-                  label: 'Savings',
-                  amountMinor: d.month.netMinor,
-                  color: d.month.netMinor < 0 ? f.expense : f.income,
-                ),
-              ),
             ],
           ),
         ],
@@ -110,286 +226,98 @@ class _BalanceCard extends StatelessWidget {
   }
 }
 
-class _BudgetCard extends StatelessWidget {
-  const _BudgetCard({required this.status});
-  final BudgetStatus? status;
+class _MiniStat extends StatelessWidget {
+  const _MiniStat({required this.label, required this.value, this.color});
+  final String label;
+  final String value;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    final s = status;
-    if (s == null) {
-      return SectionCard(
-        title: 'Monthly budget',
-        onTap: () => _push(context, const BudgetsScreen()),
-        child: Text('Set a monthly spending limit to get warnings before you overspend.',
-            style: t.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
-      );
-    }
-    final over = s.remainingMinor < 0;
-    return SectionCard(
-      title: 'Monthly budget',
-      onTap: () => _push(context, const BudgetsScreen()),
+    final scheme = Theme.of(context).colorScheme;
+    return MergeSemantics(
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: StatTile(
-                  label: over ? 'Over budget' : 'Remaining',
-                  amountMinor: s.remainingMinor.abs(),
-                  color: over ? context.finance.expense : null,
-                ),
-              ),
-              Expanded(child: StatTile(label: 'Used', amountMinor: s.spentMinor)),
-              Expanded(
-                child: MergeSemantics(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Consumed', style: t.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
-                      const SizedBox(height: 4),
-                      Text('${s.usagePercent}%',
-                          style: t.titleMedium?.copyWith(fontWeight: FontWeight.w600, color: usageColor(context, s.usage))),
-                    ],
-                  ),
-                ),
-              ),
-            ],
+          Text(label, style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(value,
+                style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: color ?? scheme.onSurface)),
           ),
-          const SizedBox(height: 12),
-          UsageBar(ratio: s.usage, semanticLabel: 'Budget used'),
-          const SizedBox(height: 6),
-          Text('Limit ${Money.format(s.budget.limitMinor)}', style: t.bodySmall),
         ],
       ),
     );
   }
 }
 
-class _CardsCard extends StatelessWidget {
-  const _CardsCard({required this.d});
-  final DashboardData d;
+/// A WhatsApp chat-list style row: round icon, title, one status line,
+/// optional value on the right.
+class OverviewRow extends StatelessWidget {
+  const OverviewRow({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    this.trailing,
+    this.trailingColor,
+    this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final String? trailing;
+  final Color? trailingColor;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    final ratio = d.cardLimitMinor == 0 ? 0.0 : d.cardOutstandingMinor / d.cardLimitMinor;
-    return SectionCard(
-      title: 'Credit cards',
-      onTap: () => _push(context, const CardsScreen()),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+    final scheme = Theme.of(context).colorScheme;
+    return MergeSemantics(
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          child: Row(
             children: [
-              Expanded(child: StatTile(label: 'Outstanding', amountMinor: d.cardOutstandingMinor)),
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: 0.10),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, color: scheme.primary, size: 22),
+              ),
+              const SizedBox(width: 14),
               Expanded(
-                child: StatTile(
-                  label: 'Available',
-                  amountMinor: (d.cardLimitMinor - d.cardOutstandingMinor).clamp(0, d.cardLimitMinor),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w500)),
+                    const SizedBox(height: 2),
+                    Text(subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 14, color: scheme.onSurfaceVariant)),
+                  ],
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          UsageBar(ratio: ratio, semanticLabel: 'Total credit utilization'),
-          const SizedBox(height: 12),
-          for (final s in d.cards.take(4))
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Row(
-                children: [
-                  Expanded(child: Text(s.card.displayName, style: t.bodyMedium, overflow: TextOverflow.ellipsis)),
-                  Text('${s.utilizationPercent}% · ${Money.format(s.outstandingMinor)}',
-                      style: t.bodySmall?.copyWith(color: usageColor(context, s.utilization))),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _UpcomingCard extends StatelessWidget {
-  const _UpcomingCard({required this.items});
-  final List<UpcomingItem> items;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    final now = DateTime.now();
-    return SectionCard(
-      title: 'Upcoming bills',
-      onTap: () => _push(context, const BillsScreen()),
-      child: items.isEmpty
-          ? Text('Nothing due in the next 30 days.',
-              style: t.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant))
-          : Column(
-              children: [
-                for (final i in items)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: MergeSemantics(
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(i.title, style: t.bodyMedium, overflow: TextOverflow.ellipsis),
-                                Text(Fmt.dueIn(i.dueDate, now: now),
-                                    style: t.bodySmall?.copyWith(
-                                      color: i.daysUntil(now) < 0
-                                          ? context.finance.expense
-                                          : (i.daysUntil(now) <= 3 ? context.finance.warning : null),
-                                    )),
-                              ],
-                            ),
-                          ),
-                          if (i.amountMinor != null) Text(Money.format(i.amountMinor!), style: t.bodyMedium),
-                        ],
-                      ),
-                    ),
-                  ),
+              if (trailing != null) ...[
+                const SizedBox(width: 8),
+                Text(trailing!,
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w500,
+                      color: trailingColor ?? scheme.onSurface,
+                    )),
               ],
-            ),
-    );
-  }
-}
-
-class _TopCategories extends StatelessWidget {
-  const _TopCategories({required this.d});
-  final DashboardData d;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    return SectionCard(
-      title: 'Top spending this month',
-      child: Column(
-        children: [
-          for (final c in d.topCategories)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Row(
-                children: [
-                  CategoryAvatar(categoryKey: c.categoryKey, size: 32),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(child: Text(Categories.byKey(c.categoryKey).label, style: t.bodyMedium)),
-                            Text(Money.format(c.amountMinor), style: t.bodyMedium),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        UsageBar(ratio: c.share, height: 4, semanticLabel: 'Share of spending'),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _EmiCard extends StatelessWidget {
-  const _EmiCard({required this.d});
-  final DashboardData d;
-
-  @override
-  Widget build(BuildContext context) {
-    return SectionCard(
-      title: 'EMIs',
-      onTap: () => _push(context, const EmiScreen()),
-      child: Row(
-        children: [
-          Expanded(child: StatTile(label: 'Monthly EMI', amountMinor: d.emiMonthlyMinor)),
-          Expanded(child: StatTile(label: 'Total outstanding', amountMinor: d.emiOutstandingMinor)),
-        ],
-      ),
-    );
-  }
-}
-
-class _GoalsCard extends StatelessWidget {
-  const _GoalsCard({required this.goals});
-  final List<SavingsGoal> goals;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    return SectionCard(
-      title: 'Savings goals',
-      onTap: () => _push(context, const GoalsScreen()),
-      child: Column(
-        children: [
-          for (final g in goals.take(3))
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(child: Text(g.name, style: t.bodyMedium)),
-                      Text('${g.progressPercent}%', style: t.bodyMedium),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  LinearProgressIndicator(
-                    value: g.progress,
-                    minHeight: 6,
-                    borderRadius: BorderRadius.circular(6),
-                    color: context.finance.success,
-                    semanticsLabel: '${g.name} progress',
-                    semanticsValue: '${g.progressPercent} percent',
-                  ),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Shortcuts extends StatelessWidget {
-  const _Shortcuts();
-
-  @override
-  Widget build(BuildContext context) {
-    final items = <(IconData, String, Widget)>[
-      (Icons.credit_card, 'Cards', const CardsScreen()),
-      (Icons.event_repeat_outlined, 'EMIs', const EmiScreen()),
-      (Icons.receipt_outlined, 'Bills', const BillsScreen()),
-      (Icons.autorenew, 'Recurring', const RecurringScreen()),
-      (Icons.pie_chart_outline, 'Budgets', const BudgetsScreen()),
-      (Icons.savings_outlined, 'Goals', const GoalsScreen()),
-    ];
-    return SectionCard(
-      title: 'Manage',
-      // Wrap (not a fixed grid) so large accessibility font sizes reflow.
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          for (final (icon, label, screen) in items)
-            OutlinedButton.icon(
-              onPressed: () => _push(context, screen),
-              icon: Icon(icon, size: 18),
-              label: Text(label),
-            ),
-        ],
+            ],
+          ),
+        ),
       ),
     );
   }

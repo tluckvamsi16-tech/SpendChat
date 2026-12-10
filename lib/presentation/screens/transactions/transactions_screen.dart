@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/date_utils.dart';
 import '../../../core/utils/money.dart';
 import '../../../domain/entities/category.dart';
@@ -70,24 +71,58 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     if (result != null) ref.read(transactionFilterProvider.notifier).set(result);
   }
 
+  bool _searching = false;
+
+  void _closeSearch() {
+    _search.clear();
+    _onSearch('');
+    setState(() => _searching = false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final filter = ref.watch(transactionFilterProvider);
     final txns = ref.watch(filteredTransactionsProvider);
     final cards = ref.watch(cardsProvider).maybeWhen(data: (c) => c, orElse: () => null) ?? const <CreditCard>[];
     final cardsById = {for (final c in cards) c.id!: c};
+    // Type is handled by the quick chips, so it doesn't count as "more filters".
+    final advanced = filter.activeCount - (filter.type != null ? 1 : 0);
+    final notifier = ref.read(transactionFilterProvider.notifier);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Transactions'),
+        leading: _searching
+            ? IconButton(tooltip: 'Close search', icon: const Icon(Icons.arrow_back), onPressed: _closeSearch)
+            : null,
+        title: _searching
+            ? TextField(
+                controller: _search,
+                autofocus: true,
+                style: const TextStyle(fontSize: 17),
+                decoration: const InputDecoration(
+                  hintText: 'Search notes, shops or amounts',
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  filled: false,
+                ),
+                onChanged: _onSearch,
+              )
+            : const Text('History'),
         actions: [
+          if (!_searching)
+            IconButton(
+              tooltip: 'Search',
+              icon: const Icon(Icons.search),
+              onPressed: () => setState(() => _searching = true),
+            ),
           IconButton(
-            tooltip: filter.activeCount == 0 ? 'Filters' : 'Filters, ${filter.activeCount} active',
+            tooltip: advanced == 0 ? 'Filters' : 'Filters, $advanced active',
             onPressed: _openFilters,
             icon: Badge(
-              isLabelVisible: filter.activeCount > 0,
-              label: Text('${filter.activeCount}'),
-              child: const Icon(Icons.tune),
+              isLabelVisible: advanced > 0,
+              label: Text('$advanced'),
+              child: const Icon(Icons.filter_list_rounded),
             ),
           ),
         ],
@@ -97,36 +132,33 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
         onPressed: () => Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => const TransactionFormScreen()),
         ),
-        child: const Icon(Icons.add),
+        child: const Icon(Icons.add_rounded),
       ),
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: SearchBar(
-              controller: _search,
-              hintText: 'Search notes, merchants or amounts',
-              leading: const Icon(Icons.search),
-              elevation: const WidgetStatePropertyAll(0),
-              trailing: [
-                if (_search.text.isNotEmpty)
-                  IconButton(
-                    tooltip: 'Clear search',
-                    icon: const Icon(Icons.close),
-                    onPressed: () {
-                      _search.clear();
-                      _onSearch('');
-                      setState(() {});
-                    },
-                  ),
+          SizedBox(
+            height: 52,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+              children: [
+                _QuickChip(label: 'All', selected: filter.type == null, onTap: () => notifier.set(filter.copyWith(clearType: true))),
+                const SizedBox(width: 8),
+                _QuickChip(
+                  label: 'Expenses',
+                  selected: filter.type == TxnType.expense,
+                  onTap: () => notifier.set(filter.copyWith(type: TxnType.expense)),
+                ),
+                const SizedBox(width: 8),
+                _QuickChip(
+                  label: 'Income',
+                  selected: filter.type == TxnType.income,
+                  onTap: () => notifier.set(filter.copyWith(type: TxnType.income)),
+                ),
               ],
-              onChanged: (v) {
-                setState(() {});
-                _onSearch(v);
-              },
             ),
           ),
-          if (filter.activeCount > 0) _ActiveFilters(filter: filter, cards: cardsById),
+          if (advanced > 0) _ActiveFilters(filter: filter, cards: cardsById),
           Expanded(
             child: AsyncView(
               value: txns,
@@ -138,7 +170,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                     title: filter.activeCount > 0 || (filter.search?.isNotEmpty ?? false)
                         ? 'No matching transactions'
                         : 'No transactions yet',
-                    message: 'Add one from Quick Entry or tap +.',
+                    message: 'Add one from Chat or tap +.',
                   );
                 }
                 return _GroupedList(
@@ -146,12 +178,50 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                   onDelete: _deleteWithUndo,
                   cards: cardsById,
                   canLoadMore: list.length >= filter.limit,
-                  onLoadMore: () => ref.read(transactionFilterProvider.notifier).loadMore(),
+                  onLoadMore: notifier.loadMore,
                 );
               },
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _QuickChip extends StatelessWidget {
+  const _QuickChip({required this.label, required this.selected, required this.onTap});
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bg = selected
+        ? scheme.primary.withValues(alpha: 0.14)
+        : (scheme.brightness == Brightness.light ? const Color(0xFFF1F3F5) : const Color(0xFF1F2937));
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: Material(
+        color: bg,
+        shape: const StadiumBorder(),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Center(
+              child: Text(label,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                  )),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -171,8 +241,6 @@ class _ActiveFilters extends ConsumerWidget {
           label: Text('${filter.from == null ? '…' : Fmt.dateShort(filter.from!)} – ${filter.to == null ? '…' : Fmt.dateShort(filter.to!)}'),
           onDeleted: () => n.set(filter.copyWith(clearDates: true)),
         ),
-      if (filter.type != null)
-        InputChip(label: Text(filter.type!.label), onDeleted: () => n.set(filter.copyWith(clearType: true))),
       for (final c in filter.categories)
         InputChip(
           label: Text(Categories.byKey(c).label),
@@ -188,7 +256,7 @@ class _ActiveFilters extends ConsumerWidget {
           label: Text(cards[filter.cardId]?.nickname ?? 'Card'),
           onDeleted: () => n.set(filter.copyWith(clearCard: true)),
         ),
-      ActionChip(label: const Text('Clear all'), onPressed: n.clear),
+      ActionChip(label: const Text('Clear'), onPressed: () => n.set(filter.cleared().copyWith(type: filter.type))),
     ];
     return SizedBox(
       height: 48,
@@ -254,12 +322,16 @@ class _GroupedList extends ConsumerWidget {
           return Semantics(
             header: true,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 2),
               child: Row(
                 children: [
-                  Expanded(child: Text(Fmt.relativeDay(row), style: Theme.of(context).textTheme.labelLarge)),
+                  Expanded(
+                    child: Text(Fmt.relativeDay(row),
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                  ),
                   if (spent > 0)
-                    Text('Spent ${Money.format(spent)}', style: Theme.of(context).textTheme.labelMedium),
+                    Text(Money.format(spent),
+                        style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.onSurfaceVariant)),
                 ],
               ),
             ),
@@ -284,7 +356,9 @@ class _TxnTile extends StatelessWidget {
     final subtitleParts = [
       if (txn.displayTitle != category) category,
       txn.paymentMethod == PaymentMethod.creditCard && card != null ? card!.nickname : txn.paymentMethod.label,
+      Fmt.time(txn.date),
     ];
+    final f = context.finance;
     return Dismissible(
       key: ValueKey('txn-${txn.id}'),
       direction: DismissDirection.endToStart,
@@ -296,10 +370,18 @@ class _TxnTile extends StatelessWidget {
       ),
       onDismissed: (_) => onDelete(txn),
       child: ListTile(
-        leading: CategoryAvatar(categoryKey: txn.categoryKey, type: txn.type),
+        leading: CategoryAvatar(categoryKey: txn.categoryKey, type: txn.type, size: 44),
         title: Text(txn.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: Text(subtitleParts.join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis),
-        trailing: AmountText(txn.amountMinor, type: txn.type),
+        trailing: Text(
+          '${txn.isIncome ? '+' : ''}${Money.format(txn.amountMinor)}',
+          semanticsLabel: '${txn.type.label} ${Money.format(txn.amountMinor)}',
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+            color: txn.isIncome ? f.income : Theme.of(context).colorScheme.onSurface,
+          ),
+        ),
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => TransactionFormScreen(initial: txn)),
         ),
